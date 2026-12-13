@@ -18,6 +18,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
 import com.arthenica.ffmpegkit.FFmpegKitConfig
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 sealed class EditorScreen {
     object Home : EditorScreen()
     object Trim : EditorScreen()
@@ -85,6 +87,8 @@ class AudioEditorViewModel(application: Application) : AndroidViewModel(applicat
     private val undoStack = mutableListOf<TrimSnapshot>()
     private val redoStack = mutableListOf<TrimSnapshot>()
     private val historyMax = 20
+    private var activeOps = 0
+    private val ffmpegMutex = Mutex()
     init {
         loadHistory()
         loadLang()
@@ -138,8 +142,13 @@ class AudioEditorViewModel(application: Application) : AndroidViewModel(applicat
     fun setMessage(msg: String?, isError: Boolean = false) =
         _state.value.let { _state.value = it.copy(message = msg, messageIsError = isError) }
     private fun setLoading(loading: Boolean) {
-        if (loading) _stats.value = 0L
-        _state.value = _state.value.copy(isLoading = loading)
+        if (loading) {
+            activeOps++
+            if (activeOps == 1) _stats.value = 0L
+        } else {
+            activeOps = (activeOps - 1).coerceAtLeast(0)
+        }
+        _state.value = _state.value.copy(isLoading = activeOps > 0)
     }
     fun cancelOperation() {
         FFmpegKit.cancel()
@@ -301,8 +310,18 @@ class AudioEditorViewModel(application: Application) : AndroidViewModel(applicat
         return sb.toString()
     }
     private fun bitrateFlag(): String = "-b:a ${_state.value.bitrate}k"
+    private fun audioExtOf(name: String?): String =
+        name?.substringAfterLast('.', "mp3")?.lowercase() ?: "mp3"
+
+    private fun audioCodecFor(ext: String): String = when (ext) {
+        "m4a", "aac" -> "-acodec aac"
+        "ogg", "oga" -> "-acodec libvorbis"
+        "flac" -> "-acodec flac"
+        "wav" -> "-acodec pcm_s16le"
+        else -> "-acodec libmp3lame"
+    }
     private suspend fun runFfmpeg(cmd: String): FFmpegSession =
-        withContext(Dispatchers.IO) { FFmpegKit.execute(cmd) }
+        withContext(Dispatchers.IO) { ffmpegMutex.withLock { FFmpegKit.execute(cmd) } }
     private fun readTags(ctx: Context, uri: Uri): Tags {
         val r = android.media.MediaMetadataRetriever()
         return try {
@@ -503,24 +522,46 @@ class AudioEditorViewModel(application: Application) : AndroidViewModel(applicat
             setLoading(true)
             try {
                 val ctx = getApplication<Application>()
-                val inputs = uris.mapIndexed { i, u -> copyToCache(ctx, u, "m_$i.mp3") }
-                val prepared = inputs.mapIndexed { i, f ->
+                val files = _state.value.selectedFiles
+                val exts = uris.indices.map { audioExtOf(files.getOrNull(it)?.name) }
+                val outExt = exts.firstOrNull() ?: "mp3"
+                val allSame = exts.all { it == outExt }
+                val codec = audioCodecFor(outExt)
+                val inputs = uris.mapIndexed { i, u -> copyToCache(ctx, u, "m_$i.${exts.getOrElse(i) { "mp3" }}") }
+                val prepared = mutableListOf<File>()
+                for ((i, f) in inputs.withIndex()) {
                     val v = volumes.getOrElse(i) { 1.0f }
-                    val pre = File(ctx.cacheDir, "m_pre_$i.mp3")
-                    val cmd = if (v == 1.0f) "-y -i ${f.absolutePath} -c copy ${pre.absolutePath}"
-                    else "-y -i ${f.absolutePath} -af volume=$v ${pre.absolutePath}"
-                    runFfmpeg(cmd)
-                    pre
+                    val pre = File(ctx.cacheDir, "m_pre_$i.$outExt")
+                    val cmd = if (allSame && v == 1.0f) {
+                        "-y -i ${f.absolutePath} -map 0:a:0 -c copy ${pre.absolutePath}"
+                    } else {
+                        val fl = mutableListOf<String>()
+                        if (v != 1.0f) fl.add("volume=$v")
+                        fl.add("aformat=sample_rates=44100:channel_layouts=stereo")
+                        "-y -i ${f.absolutePath} -map 0:a:0 -af ${fl.joinToString(",")} $codec ${pre.absolutePath}"
+                    }
+                    val s = runFfmpeg(cmd)
+                    if (!s.returnCode.isValueSuccess || !pre.exists() || pre.length() == 0L) {
+                        inputs.forEach { it.delete() }; prepared.forEach { it.delete() }
+                        setMessage(s.failStackTrace?.take(120) ?: getApplication<Application>().getString(R.string.msg_generic_err), true)
+                        setLoading(false)
+                        return@launch
+                    }
+                    prepared.add(pre)
                 }
                 val list = File(ctx.cacheDir, "concat.txt")
                 list.writeText(prepared.joinToString("\n") { "file '${it.absolutePath}'" })
-                    val output = File(ctx.cacheDir, "out_merge.mp3")
-                val session = runFfmpeg("-y -f concat -safe 0 -i ${list.absolutePath} -c copy ${output.absolutePath}")
-                if (session.returnCode.isValueSuccess) {
+                val output = File(ctx.cacheDir, "out_merge.$outExt")
+                val movFlag = if (outExt in listOf("m4a", "aac")) " -movflags +faststart" else ""
+                val session = runFfmpeg("-y -f concat -safe 0 -i ${list.absolutePath} -c copy$movFlag ${output.absolutePath}")
+                if (session.returnCode.isValueSuccess && output.length() > 0) {
                     copyToUri(ctx, output, outputUri)
-                    addHistory("merged.mp3", outputUri, "merged")
+                    addHistory("merged.$outExt", outputUri, "merged")
                     setMessage(getApplication<Application>().getString(R.string.msg_merge_ok))
-                } else setMessage(session.failStackTrace?.take(120) ?: getApplication<Application>().getString(R.string.msg_generic_err), true)
+                } else {
+                    setMessage(session.failStackTrace?.take(120) ?: getApplication<Application>().getString(R.string.msg_generic_err), true)
+                    output.delete()
+                }
                 inputs.forEach { it.delete() }; prepared.forEach { it.delete() }; list.delete()
             } catch (e: Throwable) { setMessage(e.message ?: getApplication<Application>().getString(R.string.msg_generic_err), true) }
             finally { setLoading(false) }
@@ -531,8 +572,11 @@ class AudioEditorViewModel(application: Application) : AndroidViewModel(applicat
             setLoading(true)
             try {
                 val ctx = getApplication<Application>()
-                val inputs = uris.mapIndexed { i, u -> copyToCache(ctx, u, "m_$i.mp3") }
-                val output = File(ctx.cacheDir, "out_merge.mp3")
+                val files = _state.value.selectedFiles
+                val outExt = audioExtOf(files.firstOrNull()?.name)
+                val codec = audioCodecFor(outExt)
+                val inputs = uris.mapIndexed { i, u -> copyToCache(ctx, u, "m_$i.${audioExtOf(files.getOrNull(i)?.name)}") }
+                val output = File(ctx.cacheDir, "out_merge.$outExt")
                 val sb = StringBuilder()
                 var prev = "[0:a]"
                 for (i in 1 until inputs.size) {
@@ -543,12 +587,16 @@ class AudioEditorViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 val filter = sb.toString().removeSuffix(";")
                 val inputsStr = inputs.joinToString(" ") { "-i ${it.absolutePath}" }
-                val session = runFfmpeg("-y $inputsStr -filter_complex $filter -map [aout] ${output.absolutePath}")
-                if (session.returnCode.isValueSuccess) {
+                val movFlag = if (outExt in listOf("m4a", "aac")) " -movflags +faststart" else ""
+                val session = runFfmpeg("-y $inputsStr -filter_complex \"$filter\" -map [aout] $codec$movFlag ${output.absolutePath}")
+                if (session.returnCode.isValueSuccess && output.length() > 0) {
                     copyToUri(ctx, output, outputUri)
-                    addHistory("merged_crossfade.mp3", outputUri, "merged")
+                    addHistory("merged_crossfade.$outExt", outputUri, "merged")
                     setMessage(getApplication<Application>().getString(R.string.msg_merge_cross_ok))
-                } else setMessage(session.failStackTrace?.take(120) ?: getApplication<Application>().getString(R.string.msg_generic_err), true)
+                } else {
+                    setMessage(session.failStackTrace?.take(120) ?: getApplication<Application>().getString(R.string.msg_generic_err), true)
+                    output.delete()
+                }
                 inputs.forEach { it.delete() }
             } catch (e: Throwable) { setMessage(e.message ?: getApplication<Application>().getString(R.string.msg_generic_err), true) }
             finally { setLoading(false) }
@@ -587,16 +635,18 @@ class AudioEditorViewModel(application: Application) : AndroidViewModel(applicat
             setLoading(true)
             try {
                 val ctx = getApplication<Application>()
-                val input = copyToCache(ctx, inputUri, "in_split.mp3")
-                val out1 = File(ctx.cacheDir, "out_split1.mp3")
-                val out2 = File(ctx.cacheDir, "out_split2.mp3")
+                val file = _state.value.selectedFiles.firstOrNull()
+                val ext = file?.name?.substringAfterLast('.', "mp3")?.lowercase() ?: "mp3"
+                val input = copyToCache(ctx, inputUri, "in_split.$ext")
+                val out1 = File(ctx.cacheDir, "out_split1.$ext")
+                val out2 = File(ctx.cacheDir, "out_split2.$ext")
                 val s1 = runFfmpeg("-y -i ${input.absolutePath} -t ${splitAtMs / 1000.0} -c copy ${out1.absolutePath}")
                 val s2 = runFfmpeg("-y -ss ${splitAtMs / 1000.0} -i ${input.absolutePath} -c copy ${out2.absolutePath}")
                 if (s1.returnCode.isValueSuccess && s2.returnCode.isValueSuccess) {
                     copyToUri(ctx, out1, outputUri1)
                     copyToUri(ctx, out2, outputUri2)
-                    addHistory("part1.mp3", outputUri1, "split")
-                    addHistory("part2.mp3", outputUri2, "split")
+                    addHistory("part1.$ext", outputUri1, "split")
+                    addHistory("part2.$ext", outputUri2, "split")
                     setMessage(getApplication<Application>().getString(R.string.msg_split_ok))
                 } else setMessage(getApplication<Application>().getString(R.string.msg_split_err), true)
                 input.delete()
@@ -633,12 +683,14 @@ class AudioEditorViewModel(application: Application) : AndroidViewModel(applicat
             setLoading(true)
             try {
                 val ctx = getApplication<Application>()
-                val input = copyToCache(ctx, inputUri, "in_reverse.mp3")
-                val output = File(ctx.cacheDir, "out_reverse.mp3")
-                val session = runFfmpeg("-y -i ${input.absolutePath} -af areverse ${output.absolutePath}")
+                val ext = audioExtOf(_state.value.selectedFiles.firstOrNull()?.name)
+                val br = if (ext in listOf("mp3", "m4a", "ogg")) " ${bitrateFlag()}" else ""
+                val input = copyToCache(ctx, inputUri, "in_reverse.$ext")
+                val output = File(ctx.cacheDir, "out_reverse.$ext")
+                val session = runFfmpeg("-y -i ${input.absolutePath} -af areverse ${audioCodecFor(ext)}$br ${output.absolutePath}")
                 if (session.returnCode.isValueSuccess) {
                     copyToUri(ctx, output, outputUri)
-                    addHistory("reversed.mp3", outputUri, "reversed")
+                    addHistory("reversed.$ext", outputUri, "reversed")
                     setMessage(getApplication<Application>().getString(R.string.msg_reverse_ok))
                 } else setMessage(session.failStackTrace?.take(120) ?: getApplication<Application>().getString(R.string.msg_generic_err), true)
                 input.delete()
@@ -651,14 +703,21 @@ class AudioEditorViewModel(application: Application) : AndroidViewModel(applicat
             setLoading(true)
             try {
                 val ctx = getApplication<Application>()
-                val input = copyToCache(ctx, inputUri, "in_loop.mp3")
-                val output = File(ctx.cacheDir, "out_loop.mp3")
-                val session = runFfmpeg("-y -stream_loop $loopCount -i ${input.absolutePath} -c copy ${output.absolutePath}")
-                if (session.returnCode.isValueSuccess) {
+                val ext = audioExtOf(_state.value.selectedFiles.firstOrNull()?.name)
+                val input = copyToCache(ctx, inputUri, "in_loop.$ext")
+                val output = File(ctx.cacheDir, "out_loop.$ext")
+                val movFlag = if (ext in listOf("m4a", "aac")) " -movflags +faststart" else ""
+                val session = runFfmpeg(
+                    "-y -stream_loop $loopCount -i ${input.absolutePath} -map 0:a:0 -c copy$movFlag ${output.absolutePath}"
+                )
+                if (session.returnCode.isValueSuccess && output.length() > 0) {
                     copyToUri(ctx, output, outputUri)
-                    addHistory("looped_x$loopCount.mp3", outputUri, "looped")
+                    addHistory("looped_x$loopCount.$ext", outputUri, "looped")
                     setMessage(getApplication<Application>().getString(R.string.msg_loop_ok))
-                } else setMessage(session.failStackTrace?.take(120) ?: getApplication<Application>().getString(R.string.msg_generic_err), true)
+                } else {
+                    setMessage(session.failStackTrace?.take(120) ?: getApplication<Application>().getString(R.string.msg_generic_err), true)
+                    output.delete()
+                }
                 input.delete()
             } catch (e: Throwable) { setMessage(e.message ?: getApplication<Application>().getString(R.string.msg_generic_err), true) }
             finally { setLoading(false) }
@@ -669,14 +728,21 @@ class AudioEditorViewModel(application: Application) : AndroidViewModel(applicat
             setLoading(true)
             try {
                 val ctx = getApplication<Application>()
-                val input = copyToCache(ctx, inputUri, "in_denoise.mp3")
-                val output = File(ctx.cacheDir, "out_denoise.mp3")
-                val session = runFfmpeg("-y -i ${input.absolutePath} -af afftdn=nf=-25 ${output.absolutePath}")
-                if (session.returnCode.isValueSuccess) {
+                val ext = audioExtOf(_state.value.selectedFiles.firstOrNull()?.name)
+                val br = if (ext in listOf("mp3", "m4a", "ogg")) " ${bitrateFlag()}" else ""
+                val input = copyToCache(ctx, inputUri, "in_denoise.$ext")
+                val output = File(ctx.cacheDir, "out_denoise.$ext")
+                val session = runFfmpeg(
+                    "-y -i ${input.absolutePath} -af afftdn=nf=-25 ${audioCodecFor(ext)}$br ${output.absolutePath}"
+                )
+                if (session.returnCode.isValueSuccess && output.length() > 0) {
                     copyToUri(ctx, output, outputUri)
-                    addHistory("denoised.mp3", outputUri, "denoised")
+                    addHistory("denoised.$ext", outputUri, "denoised")
                     setMessage(getApplication<Application>().getString(R.string.msg_denoise_ok))
-                } else setMessage(session.failStackTrace?.take(120) ?: getApplication<Application>().getString(R.string.msg_generic_err), true)
+                } else {
+                    setMessage(session.failStackTrace?.take(120) ?: getApplication<Application>().getString(R.string.msg_generic_err), true)
+                    output.delete()
+                }
                 input.delete()
             } catch (e: Throwable) { setMessage(e.message ?: getApplication<Application>().getString(R.string.msg_generic_err), true) }
             finally { setLoading(false) }
@@ -687,14 +753,21 @@ class AudioEditorViewModel(application: Application) : AndroidViewModel(applicat
             setLoading(true)
             try {
                 val ctx = getApplication<Application>()
-                val input = copyToCache(ctx, inputUri, "in_normalize.mp3")
-                val output = File(ctx.cacheDir, "out_normalize.mp3")
-                val session = runFfmpeg("-y -i ${input.absolutePath} -af loudnorm=I=-16:TP=-1.5:LRA=11 ${output.absolutePath}")
-                if (session.returnCode.isValueSuccess) {
+                val ext = audioExtOf(_state.value.selectedFiles.firstOrNull()?.name)
+                val br = if (ext in listOf("mp3", "m4a", "ogg")) " ${bitrateFlag()}" else ""
+                val input = copyToCache(ctx, inputUri, "in_normalize.$ext")
+                val output = File(ctx.cacheDir, "out_normalize.$ext")
+                val session = runFfmpeg(
+                    "-y -i ${input.absolutePath} -af loudnorm=I=-16:TP=-1.5:LRA=11 ${audioCodecFor(ext)}$br ${output.absolutePath}"
+                )
+                if (session.returnCode.isValueSuccess && output.length() > 0) {
                     copyToUri(ctx, output, outputUri)
-                    addHistory("normalized.mp3", outputUri, "normalized")
+                    addHistory("normalized.$ext", outputUri, "normalized")
                     setMessage(getApplication<Application>().getString(R.string.msg_normalize_ok))
-                } else setMessage(session.failStackTrace?.take(120) ?: getApplication<Application>().getString(R.string.msg_generic_err), true)
+                } else {
+                    setMessage(session.failStackTrace?.take(120) ?: getApplication<Application>().getString(R.string.msg_generic_err), true)
+                    output.delete()
+                }
                 input.delete()
             } catch (e: Throwable) { setMessage(e.message ?: getApplication<Application>().getString(R.string.msg_generic_err), true) }
             finally { setLoading(false) }
@@ -720,16 +793,29 @@ class AudioEditorViewModel(application: Application) : AndroidViewModel(applicat
                     "wav" -> "-acodec pcm_s16le"
                     else -> ""
                 }
+                val tree = DocumentFile.fromTreeUri(ctx, outputUri)
+                if (tree == null || !tree.canWrite()) {
+                    setMessage(getApplication<Application>().getString(R.string.msg_generic_err), true)
+                    setLoading(false)
+                    return@launch
+                }
+                val outMime = when (fmt) {
+                    "m4a" -> "audio/mp4"; "ogg" -> "audio/ogg"
+                    "flac" -> "audio/flac"; "wav" -> "audio/x-wav"
+                    else -> "audio/mpeg"
+                }
                 var ok = 0
                 for ((idx, file) in files.withIndex()) {
                     val input = copyToCache(ctx, file.uri, "batch_$idx.mp3")
                     val outName = "${file.name.substringBeforeLast('.', "audio")}_conv.$fmt"
-                    val outUri = Uri.withAppendedPath(outputUri, outName)
+                    val doc = tree.createFile(outMime, outName)
                     val output = File(ctx.cacheDir, "batch_out_$idx.$fmt")
                     val session = runFfmpeg("-y -i ${input.absolutePath} $codec $brFlag ${output.absolutePath}")
-                    if (session.returnCode.isValueSuccess) {
-                        copyToUri(ctx, output, outUri)
+                    if (session.returnCode.isValueSuccess && doc != null) {
+                        copyToUri(ctx, output, doc.uri)
                         ok++
+                    } else {
+                        output.delete()
                     }
                     input.delete()
                 }

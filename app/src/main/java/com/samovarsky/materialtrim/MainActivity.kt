@@ -71,6 +71,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.samovarsky.materialtrim.ui.theme.MusicEditorTheme
 import java.util.Locale
 import java.util.UUID
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
         val lang = newBase.getSharedPreferences("settings", MODE_PRIVATE)
@@ -142,6 +144,14 @@ fun MusicEditorApp(viewModel: AudioEditorViewModel = viewModel()) {
     val openCoverLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let { viewModel.setMetadataCover(it) } }
+    val srcExt = state.selectedFiles.firstOrNull()?.name?.substringAfterLast('.', "mp3")?.lowercase() ?: "mp3"
+    val srcMime = when (srcExt) {
+        "m4a", "aac" -> "audio/mp4"
+        "ogg", "oga" -> "audio/ogg"
+        "flac" -> "audio/flac"
+        "wav" -> "audio/wav"
+        else -> "audio/mpeg"
+    }
     val saveTrimLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("*/*")
     ) { uri ->
@@ -171,7 +181,7 @@ fun MusicEditorApp(viewModel: AudioEditorViewModel = viewModel()) {
         }
     }
     val saveMergeLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("audio/mpeg")
+        ActivityResultContracts.CreateDocument(srcMime)
     ) { uri ->
         uri?.let { out ->
             val uris = state.selectedFiles.map { it.uri }
@@ -192,8 +202,16 @@ fun MusicEditorApp(viewModel: AudioEditorViewModel = viewModel()) {
     }
     var pendingSplitFirst by remember { mutableStateOf<Uri?>(null) }
     var pendingSplitMs by remember { mutableLongStateOf(0L) }
+    val splitExt = state.selectedFiles.firstOrNull()?.name?.substringAfterLast('.', "mp3") ?: "mp3"
+    val splitMime = when (splitExt.lowercase()) {
+        "m4a", "aac" -> "audio/mp4"
+        "ogg", "oga" -> "audio/ogg"
+        "flac" -> "audio/flac"
+        "wav" -> "audio/wav"
+        else -> "audio/mpeg"
+    }
     val saveSplit2Launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("audio/mpeg")
+        ActivityResultContracts.CreateDocument(splitMime)
     ) { uri2 ->
         val uri1 = pendingSplitFirst
         if (uri1 != null && uri2 != null) {
@@ -204,11 +222,11 @@ fun MusicEditorApp(viewModel: AudioEditorViewModel = viewModel()) {
         pendingSplitFirst = null
     }
     val saveSplit1Launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("audio/mpeg")
+        ActivityResultContracts.CreateDocument(splitMime)
     ) { uri1 ->
         if (uri1 != null) {
             pendingSplitFirst = uri1
-            saveSplit2Launcher.launch("part2.mp3")
+            saveSplit2Launcher.launch("part2.$splitExt")
         }
     }
     val saveExtractLauncher = rememberLauncherForActivityResult(
@@ -219,7 +237,7 @@ fun MusicEditorApp(viewModel: AudioEditorViewModel = viewModel()) {
         }
     }
     val saveReverseLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("audio/mpeg")
+        ActivityResultContracts.CreateDocument(splitMime)
     ) { uri ->
         uri?.let { out ->
             state.selectedFiles.firstOrNull()?.let { f -> viewModel.reverseAudio(f.uri, out) }
@@ -227,21 +245,21 @@ fun MusicEditorApp(viewModel: AudioEditorViewModel = viewModel()) {
     }
     var pendingLoopCount by remember { mutableIntStateOf(2) }
     val saveLoopLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("audio/mpeg")
+        ActivityResultContracts.CreateDocument(srcMime)
     ) { uri ->
         uri?.let { out ->
             state.selectedFiles.firstOrNull()?.let { f -> viewModel.loopAudio(f.uri, pendingLoopCount, out) }
         }
     }
     val saveDenoiseLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("audio/mpeg")
+        ActivityResultContracts.CreateDocument(splitMime)
     ) { uri ->
         uri?.let { out ->
             state.selectedFiles.firstOrNull()?.let { f -> viewModel.denoiseAudio(f.uri, out) }
         }
     }
     val saveNormalizeLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("audio/mpeg")
+        ActivityResultContracts.CreateDocument(splitMime)
     ) { uri ->
         uri?.let { out ->
             state.selectedFiles.firstOrNull()?.let { f -> viewModel.normalizeAudio(f.uri, out) }
@@ -422,7 +440,7 @@ fun MusicEditorApp(viewModel: AudioEditorViewModel = viewModel()) {
                             state = state,
                             onSave = { at ->
                                 pendingSplitMs = at
-                                saveSplit1Launcher.launch("part1.mp3")
+                                saveSplit1Launcher.launch("part1.$splitExt")
                             },
                             onBackClick = { viewModel.navigate(EditorScreen.Home) }
                         )
@@ -435,13 +453,13 @@ fun MusicEditorApp(viewModel: AudioEditorViewModel = viewModel()) {
                         )
                         EditorScreen.Effects -> EffectsScreen(
                             state = state,
-                            onReverse = { saveReverseLauncher.launch("reversed.mp3") },
+                            onReverse = { saveReverseLauncher.launch("reversed.$splitExt") },
                             onLoop = { count ->
                                 pendingLoopCount = count
-                                saveLoopLauncher.launch("looped_x$count.mp3")
+                                saveLoopLauncher.launch("looped_x$count.$splitExt")
                             },
-                            onDenoise = { saveDenoiseLauncher.launch("denoised.mp3") },
-                            onNormalize = { saveNormalizeLauncher.launch("normalized.mp3") },
+                            onDenoise = { saveDenoiseLauncher.launch("denoised.$splitExt") },
+                            onNormalize = { saveNormalizeLauncher.launch("normalized.$splitExt") },
                             onBackClick = { viewModel.navigate(EditorScreen.Home) }
                         )
                         EditorScreen.Metadata -> MetadataScreen(
