@@ -20,6 +20,10 @@ import java.util.UUID
 import com.arthenica.ffmpegkit.FFmpegKitConfig
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+val defaultToolOrder = listOf(
+    "trim", "lossless", "vtrim", "vtools", "merge",
+    "convert", "split", "extract", "effects", "metadata", "history"
+)
 sealed class EditorScreen {
     object Home : EditorScreen()
     object Trim : EditorScreen()
@@ -77,7 +81,18 @@ data class EditorState(
     val lang: String = "en",
     val themeMode: String = "system",
     val dynamicColor: Boolean = false,
-    val colorPreset: String = "pink"
+    val colorPreset: String = "pink",
+    val cornerStyle: String = "medium",
+    val customSeed: Int = 0xFFE91E63.toInt(),
+    val defTrimFormat: String = "mp3",
+    val defBitrate: Int = 192,
+    val defCompCodec: String = "h264",
+    val defCompCrf: Int = 23,
+    val defCompPreset: String = "medium",
+    val defGifFps: Int = 12,
+    val defGifWidth: Int = 480,
+    val toolOrder: List<String> = defaultToolOrder,
+    val toolsEditMode: Boolean = false
 )
 class AudioEditorViewModel(application: Application) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(EditorState())
@@ -105,15 +120,41 @@ class AudioEditorViewModel(application: Application) : AndroidViewModel(applicat
     }
     private fun loadTheme() {
         val p = getApplication<Application>().getSharedPreferences("settings", Context.MODE_PRIVATE)
-        val valid = listOf("pink", "green", "olive", "yellow", "brown", "red", "cyan")
+        val valid = listOf("pink", "green", "olive", "yellow", "brown", "red", "cyan", "custom")
         val raw = p.getString("colorPreset", null)
         val preset = if (raw == null || raw == "default" || raw !in valid) "pink" else raw
         val dynamic = if (p.contains("dynamicColor")) p.getBoolean("dynamicColor", false)
         else android.os.Build.VERSION.SDK_INT >= 31
+        val corners = p.getString("cornerStyle", "medium") ?: "medium"
+        val seed = p.getInt("customSeed", 0xFFE91E63.toInt())
+        val dFmt = p.getString("defTrimFormat", "mp3") ?: "mp3"
+        val dBr = p.getInt("defBitrate", 192)
+        val dCodec = p.getString("defCompCodec", "h264") ?: "h264"
+        val dCrf = p.getInt("defCompCrf", 23)
+        val dPreset = p.getString("defCompPreset", "medium") ?: "medium"
+        val dFps = p.getInt("defGifFps", 12)
+        val dWidth = p.getInt("defGifWidth", 480)
+        val savedOrder = (p.getString("toolOrder", "") ?: "")
+            .split(",").filter { it in defaultToolOrder }.distinct()
+        val order = if (savedOrder.size == defaultToolOrder.size) savedOrder
+        else defaultToolOrder
         _state.value = _state.value.copy(
             themeMode = p.getString("themeMode", "system") ?: "system",
             dynamicColor = dynamic,
-            colorPreset = preset
+            colorPreset = preset,
+            cornerStyle = corners,
+            customSeed = seed,
+            defTrimFormat = dFmt,
+            defBitrate = dBr,
+            defCompCodec = dCodec,
+            defCompCrf = dCrf,
+            defCompPreset = dPreset,
+            defGifFps = dFps,
+            defGifWidth = dWidth,
+            toolOrder = order,
+            selectedFormat = dFmt,
+            trimOutputFormat = dFmt,
+            bitrate = dBr
         )
     }
     private fun saveThemePrefs() {
@@ -122,11 +163,53 @@ class AudioEditorViewModel(application: Application) : AndroidViewModel(applicat
             .putString("themeMode", s.themeMode)
             .putBoolean("dynamicColor", s.dynamicColor)
             .putString("colorPreset", s.colorPreset)
+            .putString("cornerStyle", s.cornerStyle)
+            .putInt("customSeed", s.customSeed)
+            .putString("defTrimFormat", s.defTrimFormat)
+            .putInt("defBitrate", s.defBitrate)
+            .putString("defCompCodec", s.defCompCodec)
+            .putInt("defCompCrf", s.defCompCrf)
+            .putString("defCompPreset", s.defCompPreset)
+            .putInt("defGifFps", s.defGifFps)
+            .putInt("defGifWidth", s.defGifWidth)
+            .putString("toolOrder", s.toolOrder.joinToString(","))
             .apply()
     }
     fun setThemeMode(m: String) { _state.value = _state.value.copy(themeMode = m); saveThemePrefs() }
     fun setDynamicColor(b: Boolean) { _state.value = _state.value.copy(dynamicColor = b); saveThemePrefs() }
-    fun setColorPreset(p: String) { _state.value = _state.value.copy(colorPreset = p); saveThemePrefs() }
+    fun setColorPreset(p: String) {
+        _state.value = _state.value.copy(colorPreset = p, dynamicColor = false)
+        saveThemePrefs()
+    }
+    fun setCornerStyle(s: String) { _state.value = _state.value.copy(cornerStyle = s); saveThemePrefs() }
+    fun setCustomSeed(c: Int) {
+        _state.value = _state.value.copy(customSeed = c, colorPreset = "custom", dynamicColor = false)
+        saveThemePrefs()
+    }
+    fun setDefTrimFormat(f: String) {
+        _state.value = _state.value.copy(defTrimFormat = f, trimOutputFormat = f, selectedFormat = f)
+        saveThemePrefs()
+    }
+    fun setDefBitrate(b: Int) {
+        _state.value = _state.value.copy(defBitrate = b, bitrate = b); saveThemePrefs()
+    }
+    fun setDefCompCodec(c: String) { _state.value = _state.value.copy(defCompCodec = c); saveThemePrefs() }
+    fun setDefCompCrf(v: Int) { _state.value = _state.value.copy(defCompCrf = v); saveThemePrefs() }
+    fun setDefCompPreset(p: String) { _state.value = _state.value.copy(defCompPreset = p); saveThemePrefs() }
+    fun setDefGifFps(v: Int) { _state.value = _state.value.copy(defGifFps = v.coerceIn(1, 60)); saveThemePrefs() }
+    fun setDefGifWidth(v: Int) { _state.value = _state.value.copy(defGifWidth = v.coerceIn(120, 1920)); saveThemePrefs() }
+    fun setToolsEditMode(b: Boolean) { _state.value = _state.value.copy(toolsEditMode = b) }
+    fun resetToolOrder() {
+        _state.value = _state.value.copy(toolOrder = defaultToolOrder); saveThemePrefs()
+    }
+    fun moveTool(from: Int, to: Int) {
+        val list = _state.value.toolOrder.toMutableList()
+        if (from !in list.indices || to !in list.indices) return
+        val item = list.removeAt(from)
+        list.add(to, item)
+        _state.value = _state.value.copy(toolOrder = list)
+        saveThemePrefs()
+    }
     fun setLang(code: String) {
         _state.value = _state.value.copy(lang = code)
         getApplication<Application>()

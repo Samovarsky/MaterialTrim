@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <shortcut
+        android:shortcutId="trim"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_trim"
+        android:shortcutShortLabel="@string/sc_trim_short"
+        android:shortcutLongLabel="@string/sc_trim_long">
+        <intent
+            android:action="com.samovarsky.materialtrim.action.TRIM"
+            android:targetPackage="com.samovarsky.materialtrim"
+            android:targetClass="com.samovarsky.materialtrim.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="vtools"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_video"
+        android:shortcutShortLabel="@string/sc_vtools_short"
+        android:shortcutLongLabel="@string/sc_vtools_long">
+        <intent
+            android:action="com.samovarsky.materialtrim.action.VIDEO_TOOLS"
+            android:targetPackage="com.samovarsky.materialtrim"
+            android:targetClass="com.samovarsky.materialtrim.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="extract"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_extract"
+        android:shortcutShortLabel="@string/sc_extract_short"
+        android:shortcutLongLabel="@string/sc_extract_long">
+        <intent
+            android:action="com.samovarsky.materialtrim.action.EXTRACT"
+            android:targetPackage="com.samovarsky.materialtrim"
+            android:targetClass="com.samovarsky.materialtrim.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="history"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_history"
+        android:shortcutShortLabel="@string/sc_history_short"
+        android:shortcutLongLabel="@string/sc_history_long">
+        <intent
+            android:action="com.samovarsky.materialtrim.action.HISTORY"
+            android:targetPackage="com.samovarsky.materialtrim"
+            android:targetClass="com.samovarsky.materialtrim.MainActivity" />
+    </shortcut>
+</shortcuts>

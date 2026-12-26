@@ -73,7 +73,28 @@ import java.util.Locale
 import java.util.UUID
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import android.os.Build
+import androidx.lifecycle.ViewModelProvider
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val ACTION_TRIM = "com.samovarsky.materialtrim.action.TRIM"
+        const val ACTION_VIDEO_TOOLS = "com.samovarsky.materialtrim.action.VIDEO_TOOLS"
+        const val ACTION_EXTRACT = "com.samovarsky.materialtrim.action.EXTRACT"
+        const val ACTION_HISTORY = "com.samovarsky.materialtrim.action.HISTORY"
+    }
+
+    private val editorVm: AudioEditorViewModel by lazy {
+        ViewModelProvider(this)[AudioEditorViewModel::class.java]
+    }
+
+    private val pickForTrimLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            addIncomingUris(uris)
+            editorVm.navigate(EditorScreen.Trim)
+        }
+    }
     override fun attachBaseContext(newBase: Context) {
         val lang = newBase.getSharedPreferences("settings", MODE_PRIVATE)
             .getString("lang", "en") ?: "en"
@@ -84,16 +105,76 @@ class MainActivity : ComponentActivity() {
     override fun getResources(): Resources {
         return baseContext.resources
     }
+    private fun addIncomingUris(uris: List<Uri>) {
+        uris.forEach { uri ->
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (e: Exception) { }
+            editorVm.addFile(
+                AudioFile(
+                    id = UUID.randomUUID().toString(),
+                    name = getFileName(this, uri),
+                    uri = uri,
+                    duration = AudioFileUtils.getAudioDuration(this, uri),
+                    size = 0
+                )
+            )
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun streamUri(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+
+    @Suppress("DEPRECATION")
+    private fun streamUris(intent: Intent): List<Uri>? =
+        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+
+    private fun acceptShared(uris: List<Uri>) {
+        addIncomingUris(uris)
+        if (uris.size == 1) {
+            val type = contentResolver.getType(uris[0]) ?: ""
+            if (type.startsWith("video")) editorVm.setVideoToolsUri(uris[0])
+        }
+        editorVm.navigate(EditorScreen.Home)
+        editorVm.setMessage(getString(R.string.msg_shared_added, uris.size))
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        intent ?: return
+        when (intent.action) {
+            Intent.ACTION_SEND -> streamUri(intent)?.let { acceptShared(listOf(it)) }
+            Intent.ACTION_SEND_MULTIPLE -> streamUris(intent)?.takeIf { it.isNotEmpty() }?.let { acceptShared(it) }
+            ACTION_TRIM -> {
+                if (editorVm.state.value.selectedFiles.isNotEmpty()) editorVm.navigate(EditorScreen.Trim)
+                else pickForTrimLauncher.launch(arrayOf("audio/*", "video/*"))
+            }
+            ACTION_VIDEO_TOOLS -> editorVm.navigate(EditorScreen.VideoTools)
+            ACTION_EXTRACT -> editorVm.navigate(EditorScreen.ExtractAudio)
+            ACTION_HISTORY -> editorVm.navigate(EditorScreen.History)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        enableEdgeToEdge()
+        if (savedInstanceState == null) handleIncomingIntent(intent)
+        addOnNewIntentListener { handleIncomingIntent(it) }
         setContent {
             val vm: AudioEditorViewModel = viewModel()
             val st by vm.state.collectAsState()
             MusicEditorTheme(
                 themeMode = st.themeMode,
                 dynamicColor = st.dynamicColor,
-                colorPreset = st.colorPreset
+                colorPreset = st.colorPreset,
+                customSeed = st.customSeed,
+                cornerStyle = st.cornerStyle
             ) {
                 MusicEditorApp(vm)
             }
@@ -370,8 +451,12 @@ fun MusicEditorApp(viewModel: AudioEditorViewModel = viewModel()) {
                             onMetadataClick = { viewModel.navigate(EditorScreen.Metadata) },
                             onHistoryClick = { viewModel.navigate(EditorScreen.History) },
                             onAddClick = { openAudioLauncher.launch(arrayOf("audio/*", "video/*")) },
-                            onRemoveFile = { viewModel.removeFile(it) }
+                            onRemoveFile = { viewModel.removeFile(it) },
+                            onMoveTool = viewModel::moveTool,
+                            onToggleToolsEdit = { viewModel.setToolsEditMode(!state.toolsEditMode) },
+                            onResetToolOrder = { viewModel.resetToolOrder() }
                         )
+
                         EditorScreen.Trim -> TrimScreen(
                             state = state,
                             onUpdateTrim = viewModel::updateTrim,
@@ -493,6 +578,15 @@ fun MusicEditorApp(viewModel: AudioEditorViewModel = viewModel()) {
                             onSetThemeMode = { viewModel.setThemeMode(it) },
                             onSetDynamic = { viewModel.setDynamicColor(it) },
                             onSetColorPreset = { viewModel.setColorPreset(it) },
+                            onSetCornerStyle = { viewModel.setCornerStyle(it) },
+                            onSetCustomSeed = { viewModel.setCustomSeed(it) },
+                            onSetDefTrimFormat = { viewModel.setDefTrimFormat(it) },
+                            onSetDefBitrate = { viewModel.setDefBitrate(it) },
+                            onSetDefCompCodec = { viewModel.setDefCompCodec(it) },
+                            onSetDefCompCrf = { viewModel.setDefCompCrf(it) },
+                            onSetDefCompPreset = { viewModel.setDefCompPreset(it) },
+                            onSetDefGifFps = { viewModel.setDefGifFps(it) },
+                            onSetDefGifWidth = { viewModel.setDefGifWidth(it) },
                             onBackClick = { viewModel.navigate(EditorScreen.Home) }
                         )
                     }

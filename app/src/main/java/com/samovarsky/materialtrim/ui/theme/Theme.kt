@@ -11,6 +11,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Shapes
+import androidx.compose.ui.unit.dp
 
 private fun C(hex: String): Color = Color(android.graphics.Color.parseColor(hex))
 
@@ -217,12 +220,36 @@ private val Presets: Map<String, Pair<ColorScheme, ColorScheme>> = mapOf(
     "red" to (RedLight to RedDark),
     "cyan" to (CyanLight to CyanDark)
 )
-
+private fun shapesFor(style: String): Shapes = when (style) {
+    "small" -> Shapes(
+        extraSmall = RoundedCornerShape(2.dp),
+        small = RoundedCornerShape(4.dp),
+        medium = RoundedCornerShape(6.dp),
+        large = RoundedCornerShape(8.dp),
+        extraLarge = RoundedCornerShape(12.dp)
+    )
+    "large" -> Shapes(
+        extraSmall = RoundedCornerShape(8.dp),
+        small = RoundedCornerShape(12.dp),
+        medium = RoundedCornerShape(20.dp),
+        large = RoundedCornerShape(24.dp),
+        extraLarge = RoundedCornerShape(32.dp)
+    )
+    else -> Shapes(
+        extraSmall = RoundedCornerShape(4.dp),
+        small = RoundedCornerShape(8.dp),
+        medium = RoundedCornerShape(12.dp),
+        large = RoundedCornerShape(16.dp),
+        extraLarge = RoundedCornerShape(28.dp)
+    )
+}
 @Composable
 fun MusicEditorTheme(
     themeMode: String = "system",
     dynamicColor: Boolean = false,
     colorPreset: String = "pink",
+    customSeed: Int = 0xFFE91E63.toInt(),
+    cornerStyle: String = "medium",
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themeMode) {
@@ -235,7 +262,13 @@ fun MusicEditorTheme(
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        colorPreset == "custom" -> seedColorScheme(customSeed, darkTheme)
         else -> if (darkTheme) pair.second else pair.first
     }
-    MaterialTheme(colorScheme = colorScheme, typography = Typography, content = content)
+    MaterialTheme(
+        colorScheme = colorScheme,
+        typography = Typography,
+        shapes = shapesFor(cornerStyle),
+        content = content
+    )
 }

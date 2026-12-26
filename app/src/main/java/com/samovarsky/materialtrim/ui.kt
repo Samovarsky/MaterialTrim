@@ -102,6 +102,19 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import com.samovarsky.materialtrim.ui.theme.hsvToSeed
+import com.samovarsky.materialtrim.ui.theme.seedToHsv
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.TextButton
 
 fun formatDuration(millis: Long): String {
     val s = (millis / 1000) % 60
@@ -140,6 +153,15 @@ fun FadeInItem(delayMs: Int, content: @Composable () -> Unit) {
     ) { content() }
 }
 
+private data class ToolEntry(
+    val key: String,
+    val icon: ImageVector,
+    val title: String,
+    val desc: String,
+    val onClick: () -> Unit,
+    val role: Int
+)
+
 @Composable
 fun HomeScreen(
     state: EditorState,
@@ -155,8 +177,27 @@ fun HomeScreen(
     onMetadataClick: () -> Unit,
     onHistoryClick: () -> Unit,
     onAddClick: () -> Unit,
-    onRemoveFile: (String) -> Unit
+    onRemoveFile: (String) -> Unit,
+    onMoveTool: (Int, Int) -> Unit,
+    onToggleToolsEdit: () -> Unit,
+    onResetToolOrder: () -> Unit
 ) {
+    val all = listOf(
+        ToolEntry("trim", Icons.Default.ContentCut, stringResource(R.string.tool_trim_title), stringResource(R.string.tool_trim_desc), onTrimClick, 0),
+        ToolEntry("lossless", Icons.Default.ContentCut, stringResource(R.string.tool_lossless_title), stringResource(R.string.tool_lossless_desc), onTrimLosslessClick, 1),
+        ToolEntry("vtrim", Icons.Default.VideoFile, stringResource(R.string.tool_vtrim_title), stringResource(R.string.tool_vtrim_desc), onVideoTrimClick, 2),
+        ToolEntry("vtools", Icons.Default.VideoFile, stringResource(R.string.tool_vtools_title), stringResource(R.string.tool_vtools_desc), onVideoToolsClick, 2),
+        ToolEntry("merge", Icons.Default.Merge, stringResource(R.string.tool_merge_title), stringResource(R.string.tool_merge_desc), onMergeClick, 0),
+        ToolEntry("convert", Icons.Default.SwapHoriz, stringResource(R.string.tool_conv_title), stringResource(R.string.tool_conv_desc), onConvertClick, 1),
+        ToolEntry("split", Icons.AutoMirrored.Filled.CallSplit, stringResource(R.string.tool_split_title), stringResource(R.string.tool_split_desc), onSplitClick, 2),
+        ToolEntry("extract", Icons.Default.VideoFile, stringResource(R.string.tool_extract_title), stringResource(R.string.tool_extract_desc), onExtractClick, 0),
+        ToolEntry("effects", Icons.Default.AutoAwesome, stringResource(R.string.tool_fx_title), stringResource(R.string.tool_fx_desc), onEffectsClick, 1),
+        ToolEntry("metadata", Icons.Default.EditNote, stringResource(R.string.tool_meta_title), stringResource(R.string.tool_meta_desc), onMetadataClick, 2),
+        ToolEntry("history", Icons.Default.History, stringResource(R.string.tool_hist_title), "${state.history.size} ${stringResource(R.string.hist_entries)}", onHistoryClick, 0)
+    )
+    val ordered = state.toolOrder.mapNotNull { k -> all.firstOrNull { it.key == k } } +
+            all.filter { a -> a.key !in state.toolOrder }
+
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -200,29 +241,91 @@ fun HomeScreen(
                     }
                 }
             }
-            item { Text(stringResource(R.string.home_tools), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.tertiary) }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.home_tools),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onToggleToolsEdit) {
+                        Icon(
+                            if (state.toolsEditMode) Icons.Default.Check else Icons.Default.Tune,
+                            null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            stringResource(
+                                if (state.toolsEditMode) R.string.home_tools_done else R.string.home_tools_edit
+                            ),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+            if (state.toolsEditMode) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                stringResource(R.string.home_tools_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            OutlinedButton(onClick = onResetToolOrder) {
+                                Text(stringResource(R.string.home_tools_reset), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ToolCard(Icons.Default.ContentCut, stringResource(R.string.tool_trim_title), stringResource(R.string.tool_trim_desc), onTrimClick, role = 0)
-                    ToolCard(Icons.Default.ContentCut, stringResource(R.string.tool_lossless_title), stringResource(R.string.tool_lossless_desc), onTrimLosslessClick, role = 1)
-                    ToolCard(Icons.Default.VideoFile, stringResource(R.string.tool_vtrim_title), stringResource(R.string.tool_vtrim_desc), onVideoTrimClick, role = 2)
-                    ToolCard(Icons.Default.VideoFile, stringResource(R.string.tool_vtools_title), stringResource(R.string.tool_vtools_desc), onVideoToolsClick, role = 2)
-                    ToolCard(Icons.Default.Merge, stringResource(R.string.tool_merge_title), stringResource(R.string.tool_merge_desc), onMergeClick, role = 0)
-                    ToolCard(Icons.Default.SwapHoriz, stringResource(R.string.tool_conv_title), stringResource(R.string.tool_conv_desc), onConvertClick, role = 1)
-                    ToolCard(Icons.AutoMirrored.Filled.CallSplit, stringResource(R.string.tool_split_title), stringResource(R.string.tool_split_desc), onSplitClick, role = 2)
-                    ToolCard(Icons.Default.VideoFile, stringResource(R.string.tool_extract_title), stringResource(R.string.tool_extract_desc), onExtractClick, role = 0)
-                    ToolCard(Icons.Default.AutoAwesome, stringResource(R.string.tool_fx_title), stringResource(R.string.tool_fx_desc), onEffectsClick, role = 1)
-                    ToolCard(Icons.Default.EditNote, stringResource(R.string.tool_meta_title), stringResource(R.string.tool_meta_desc), onMetadataClick, role = 2)
-                    ToolCard(Icons.Default.History, stringResource(R.string.tool_hist_title), "${state.history.size} ${stringResource(R.string.hist_entries)}", onHistoryClick, role = 0)
+                    ordered.forEachIndexed { index, t ->
+                        ToolCard(
+                            icon = t.icon,
+                            title = t.title,
+                            description = t.desc,
+                            onClick = t.onClick,
+                            role = t.role,
+                            enabled = !state.toolsEditMode,
+                            trailing = if (state.toolsEditMode) {
+                                {
+                                    Column {
+                                        IconButton(
+                                            onClick = { onMoveTool(index, index - 1) },
+                                            enabled = index > 0
+                                        ) { Icon(Icons.Default.KeyboardArrowUp, stringResource(R.string.tool_up)) }
+                                        IconButton(
+                                            onClick = { onMoveTool(index, index + 1) },
+                                            enabled = index < ordered.lastIndex
+                                        ) { Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.tool_down)) }
+                                    }
+                                }
+                            } else null
+                        )
+                    }
                 }
             }
         }
-        FloatingActionButton(
-            onClick = onAddClick,
-            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(24.dp)
-        ) { Icon(Icons.Default.Add, stringResource(R.string.home_add)) }
+        if (!state.toolsEditMode) {
+            FloatingActionButton(
+                onClick = onAddClick,
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(24.dp)
+            ) { Icon(Icons.Default.Add, stringResource(R.string.home_add)) }
+        }
     }
 }
 
@@ -232,7 +335,9 @@ fun ToolCard(
     title: String,
     description: String,
     onClick: () -> Unit,
-    role: Int = 0
+    role: Int = 0,
+    enabled: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val (container, onContainer) = when (role % 3) {
@@ -240,7 +345,7 @@ fun ToolCard(
         1 -> scheme.secondaryContainer to scheme.onSecondaryContainer
         else -> scheme.tertiaryContainer to scheme.onTertiaryContainer
     }
-    Card(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
+    Card(modifier = Modifier.fillMaxWidth(), onClick = onClick, enabled = enabled) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -255,9 +360,13 @@ fun ToolCard(
                 }
             }
             Spacer(Modifier.width(16.dp))
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
                 Text(description, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (trailing != null) {
+                Spacer(Modifier.width(8.dp))
+                trailing()
             }
         }
     }
@@ -1808,12 +1917,115 @@ fun HistoryScreen(state: EditorState, onClear: () -> Unit, onBackClick: () -> Un
 }
 
 @Composable
+private fun SeedColorPicker(seed: Int, onSeedChange: (Int) -> Unit) {
+    val initial = remember { seedToHsv(seed) }
+    var hue by remember { mutableStateOf(initial[0]) }
+    var sat by remember { mutableStateOf(initial[1]) }
+    var value by remember { mutableStateOf(initial[2]) }
+    var hex by remember { mutableStateOf(String.format("%06X", seed and 0xFFFFFF)) }
+
+    fun push(h: Float, s: Float, v: Float) {
+        hue = h; sat = s; value = v
+        val rgb = hsvToSeed(h, s, v)
+        hex = String.format("%06X", rgb and 0xFFFFFF)
+        onSeedChange(rgb)
+    }
+
+    val current = Color(hsvToSeed(hue, sat, value))
+    val rainbow = remember {
+        Brush.horizontalGradient(
+            (0..12).map { Color.hsl(it * 30f, 1f, 0.5f) }
+        )
+    }
+
+    Column {
+        Surface(
+            modifier = Modifier.fillMaxWidth().height(72.dp),
+            shape = MaterialTheme.shapes.large,
+            color = current
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    "#$hex",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (value > 0.6f) Color.Black else Color.White
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Box(
+            Modifier.fillMaxWidth().height(10.dp)
+                .clip(MaterialTheme.shapes.small)
+                .background(rainbow)
+        )
+        Text("${stringResource(R.string.set_custom_hue)} ${hue.toInt()}°", style = MaterialTheme.typography.labelSmall)
+        Slider(value = hue, onValueChange = { push(it, sat, value) }, valueRange = 0f..360f)
+        Text("${stringResource(R.string.set_custom_sat)} ${(sat * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+        Slider(value = sat, onValueChange = { push(hue, it, value) }, valueRange = 0f..1f)
+        Text("${stringResource(R.string.set_custom_val)} ${(value * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+        Slider(value = value, onValueChange = { push(hue, sat, it) }, valueRange = 0.05f..1f)
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = hex,
+            onValueChange = { txt ->
+                val clean = txt.removePrefix("#").uppercase().filter { it in "0123456789ABCDEF" }.take(6)
+                hex = clean
+                if (clean.length == 6) {
+                    val rgb = clean.toLong(16).toInt() or (0xFF shl 24)
+                    val hsv = seedToHsv(rgb)
+                    hue = hsv[0]; sat = hsv[1]; value = hsv[2]
+                    onSeedChange(rgb)
+                }
+            },
+            label = { Text(stringResource(R.string.set_custom_hex)) },
+            prefix = { Text("#") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                0xFFE91E63, 0xFFF44336, 0xFFFF9800, 0xFFFFEB3B,
+                0xFF4CAF50, 0xFF00BCD4, 0xFF3F51B5, 0xFF9C27B0
+            ).forEach { c ->
+                val col = Color(c.toInt())
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(col)
+                        .border(
+                            width = if ((c.toInt() and 0xFFFFFF) == (seed and 0xFFFFFF)) 3.dp else 1.dp,
+                            color = if ((c.toInt() and 0xFFFFFF) == (seed and 0xFFFFFF))
+                                MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
+                            shape = CircleShape
+                        )
+                        .clickable {
+                            val hsv = seedToHsv(c.toInt())
+                            push(hsv[0], hsv[1], hsv[2])
+                        }
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun SettingsScreen(
     state: EditorState,
     onSetLang: (String) -> Unit,
     onSetThemeMode: (String) -> Unit,
     onSetDynamic: (Boolean) -> Unit,
     onSetColorPreset: (String) -> Unit,
+    onSetCornerStyle: (String) -> Unit,
+    onSetCustomSeed: (Int) -> Unit,
+    onSetDefTrimFormat: (String) -> Unit,
+    onSetDefBitrate: (Int) -> Unit,
+    onSetDefCompCodec: (String) -> Unit,
+    onSetDefCompCrf: (Int) -> Unit,
+    onSetDefCompPreset: (String) -> Unit,
+    onSetDefGifFps: (Int) -> Unit,
+    onSetDefGifWidth: (Int) -> Unit,
     onBackClick: () -> Unit
 ) {
     BackHandler { onBackClick() }
@@ -1838,6 +2050,32 @@ fun SettingsScreen(
                         RadioButton(selected = state.lang == "en", onClick = { onSetLang("en") })
                         Text(stringResource(R.string.set_lang_en), modifier = Modifier.padding(start = 8.dp))
                     }
+                    Spacer(Modifier.height(12.dp))
+                    Text(stringResource(R.string.set_corners), style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "small" to R.string.set_corners_small,
+                            "medium" to R.string.set_corners_medium,
+                            "large" to R.string.set_corners_large
+                        ).forEach { (code, res) ->
+                            FilledTonalButton(
+                                onClick = { onSetCornerStyle(code) },
+                                modifier = Modifier.weight(1f),
+                                shape = when (code) {
+                                    "small" -> androidx.compose.foundation.shape.RoundedCornerShape(4.dp)
+                                    "large" -> androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
+                                    else -> androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
+                                },
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = if (state.cornerStyle == code) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (state.cornerStyle == code) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            ) {
+                                Text(stringResource(res), maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1851,38 +2089,6 @@ fun SettingsScreen(
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(selected = state.themeMode == code, onClick = { onSetThemeMode(code) })
                             Text(stringResource(res), modifier = Modifier.padding(start = 8.dp))
-                        }
-                    }
-                    FadeInItem(120) {
-                        val uriHandler = LocalUriHandler.current
-                        val context = LocalContext.current
-                        val versionName = remember {
-                            try {
-                                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0"
-                            } catch (e: Exception) { "1.0" }
-                        }
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp)) {
-                                Text(stringResource(R.string.set_about_title), style = MaterialTheme.typography.titleMedium)
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    stringResource(R.string.set_about_version, versionName),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(12.dp))
-                                Text(stringResource(R.string.set_about_text), style = MaterialTheme.typography.bodySmall)
-                                Spacer(Modifier.height(12.dp))
-                                OutlinedButton(
-                                    onClick = { uriHandler.openUri("https://github.com/Samovarsky/MaterialTrim") },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text(stringResource(R.string.set_about_source)) }
-                                Spacer(Modifier.height(8.dp))
-                                OutlinedButton(
-                                    onClick = { uriHandler.openUri("https://github.com/Samovarsky/MaterialTrim/blob/main/LICENSE") },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text(stringResource(R.string.set_about_license)) }
-                            }
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -1906,17 +2112,142 @@ fun SettingsScreen(
                         "yellow" to R.string.set_preset_yellow,
                         "brown" to R.string.set_preset_brown,
                         "red" to R.string.set_preset_red,
-                        "cyan" to R.string.set_preset_cyan
+                        "cyan" to R.string.set_preset_cyan,
+                        "custom" to R.string.set_preset_custom
                     ).forEach { (code, res) ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(
                                 selected = state.colorPreset == code,
-                                onClick = { onSetColorPreset(code) },
-                                enabled = !state.dynamicColor
+                                onClick = {
+                                    if (code == "custom") onSetCustomSeed(state.customSeed)
+                                    else onSetColorPreset(code)
+                                }
                             )
                             Text(stringResource(res), modifier = Modifier.padding(start = 8.dp))
                         }
                     }
+                }
+            }
+        }
+        if (state.colorPreset == "custom") {
+            FadeInItem(90) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(stringResource(R.string.set_custom_color), style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.set_custom_color_sub), style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(12.dp))
+                        SeedColorPicker(seed = state.customSeed, onSeedChange = onSetCustomSeed)
+                    }
+                }
+            }
+        }
+        FadeInItem(120) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(stringResource(R.string.set_defaults), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.set_defaults_sub), style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(12.dp))
+                    Text(stringResource(R.string.set_def_trim_format), style = MaterialTheme.typography.titleSmall)
+                    listOf("mp3", "m4a", "wav", "ogg", "flac").forEach { f ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = state.defTrimFormat == f, onClick = { onSetDefTrimFormat(f) })
+                            Text(f.uppercase(), modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(stringResource(R.string.set_def_bitrate), style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(128, 192, 256, 320).forEach { b ->
+                            FilledTonalButton(
+                                onClick = { onSetDefBitrate(b) },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = if (state.defBitrate == b) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (state.defBitrate == b) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            ) { Text("$b", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(stringResource(R.string.set_def_codec), style = MaterialTheme.typography.titleSmall)
+                    listOf("h264" to "H.264", "h265" to "H.265", "vp9" to "VP9").forEach { (code, label) ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = state.defCompCodec == code, onClick = { onSetDefCompCodec(code) })
+                            Text(label, modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("${stringResource(R.string.set_def_crf)} ${state.defCompCrf}", style = MaterialTheme.typography.titleSmall)
+                    Slider(
+                        value = state.defCompCrf.toFloat(),
+                        onValueChange = { onSetDefCompCrf(it.toInt()) },
+                        valueRange = 16f..40f
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(stringResource(R.string.set_def_preset), style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("veryfast" to "vfast", "fast" to "fast", "medium" to "med", "slow" to "slow").forEach { (code, label) ->
+                            FilledTonalButton(
+                                onClick = { onSetDefCompPreset(code) },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = if (state.defCompPreset == code) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (state.defCompPreset == code) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            ) { Text(label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = state.defGifFps.toString(),
+                            onValueChange = { onSetDefGifFps(it.toIntOrNull() ?: 12) },
+                            label = { Text(stringResource(R.string.set_def_gif_fps)) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        )
+                        OutlinedTextField(
+                            value = state.defGifWidth.toString(),
+                            onValueChange = { onSetDefGifWidth(it.toIntOrNull() ?: 480) },
+                            label = { Text(stringResource(R.string.set_def_gif_width)) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        )
+                    }
+                }
+            }
+        }
+        FadeInItem(180) {
+            val uriHandler = LocalUriHandler.current
+            val context = LocalContext.current
+            val versionName = remember {
+                try {
+                    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0"
+                } catch (e: Exception) { "1.0" }
+            }
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(stringResource(R.string.set_about_title), style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        stringResource(R.string.set_about_version, versionName),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(stringResource(R.string.set_about_text), style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = { uriHandler.openUri("https://github.com/Samovarsky/MaterialTrim") },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(stringResource(R.string.set_about_source)) }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { uriHandler.openUri("https://github.com/Samovarsky/MaterialTrim/blob/main/LICENSE") },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(stringResource(R.string.set_about_license)) }
                 }
             }
         }
@@ -1942,8 +2273,8 @@ fun VideoToolsScreen(
     }
     var gifStartTimeText by remember(videoUri) { mutableStateOf(formatTimeMs(0L)) }
     var gifEndTimeText by remember(videoUri) { mutableStateOf(formatTimeMs(gifEndMs)) }
-    var gifFps by remember { mutableIntStateOf(12) }
-    var gifWidth by remember { mutableIntStateOf(480) }
+    var gifFps by remember { mutableIntStateOf(state.defGifFps) }
+    var gifWidth by remember { mutableIntStateOf(state.defGifWidth) }
     var frameTimeText by remember { mutableStateOf("00:00.000") }
     var frameMs by remember { mutableLongStateOf(0L) }
     fun setGifStart(ms: Long) {
@@ -1966,11 +2297,11 @@ fun VideoToolsScreen(
     var cropH by remember { mutableStateOf("240") }
     var cropX by remember { mutableStateOf("-1") }
     var cropY by remember { mutableStateOf("-1") }
-    var compCodec by remember { mutableStateOf("h264") }
+    var compCodec by remember { mutableStateOf(state.defCompCodec) }
     var compUseBitrate by remember { mutableStateOf(false) }
-    var compCrf by remember { mutableIntStateOf(23) }
+    var compCrf by remember { mutableIntStateOf(state.defCompCrf) }
     var compBitrate by remember { mutableIntStateOf(2000) }
-    var compPreset by remember { mutableStateOf("medium") }
+    var compPreset by remember { mutableStateOf(state.defCompPreset) }
     val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.setVideoToolsUri(it) }
     }
